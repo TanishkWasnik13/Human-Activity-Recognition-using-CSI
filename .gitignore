@@ -1,0 +1,62 @@
+# ─── Data & Datasets ─────────────────────────────────────────────────────────
+data/raw/
+data/processed/
+data/metadata/
+data/reports/
+
+# ─── Model Weights & Checkpoints ─────────────────────────────────────────────
+models/*.pkl
+models/*.pth
+models/*.pt
+models/*.h5
+models/*.keras
+checkpoints/
+outputs/
+logs/
+
+# ─── Results (auto-generated) ────────────────────────────────────────────────
+results/
+
+# ─── Common data file types ──────────────────────────────────────────────────
+*.csv
+*.npy
+*.npz
+*.mat
+*.parquet
+*.feather
+*.hdf5
+*.h5
+
+# ─── Python ──────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+
+# ─── Virtual environments ─────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ─── Jupyter ──────────────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# ─── IDE / Editor ─────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+pyrightconfig.json
+*.suo
+*.user
+
+# ─── OS ───────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini

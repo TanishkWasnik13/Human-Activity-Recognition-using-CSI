@@ -17,9 +17,22 @@ import {
   Wifi,
   X,
 } from 'lucide-react'
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 import { activities, getActivity } from './data/activityConfig'
 import { Analytics, CSISignal, History, LiveMonitoring, Model, Settings } from './pages/WorkspacePages'
 import './pages/WorkspacePages.css'
+import './pages/Dashboard.css'
 import { endpoints } from './services/api'
 import { socket } from './services/socket'
 
@@ -60,6 +73,8 @@ const chartData = [
 function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [latestPrediction, setLatestPrediction] = useState(null)
+  const [recentPredictions, setRecentPredictions] = useState([])
+  const [activityDistribution, setActivityDistribution] = useState([])
   const [systemStatus, setSystemStatus] = useState(null)
   const [socketConnected, setSocketConnected] = useState(false)
   const location = useLocation()
@@ -67,19 +82,31 @@ function App() {
   const pageTitle = location.pathname === '/' ? 'Dashboard' : navGroups.flatMap((group) => group.items).find((item) => item.to === location.pathname)?.label ?? 'Dashboard'
 
   useEffect(() => {
-    endpoints.latestPrediction().then(({ data }) => data && setLatestPrediction(data)).catch(() => {})
-    endpoints.status().then(({ data }) => setSystemStatus(data)).catch(() => {})
+    const refreshDashboardData = () => {
+      endpoints.latestPrediction().then(({ data }) => data && setLatestPrediction(data)).catch(() => {})
+      endpoints.predictions({ limit: 40 }).then(({ data }) => setRecentPredictions(data?.data || [])).catch(() => {})
+      endpoints.distribution().then(({ data }) => setActivityDistribution(data?.data || [])).catch(() => {})
+      endpoints.status().then(({ data }) => setSystemStatus(data)).catch(() => {})
+    }
+
+    refreshDashboardData()
     const handleConnect = () => setSocketConnected(true)
     const handleDisconnect = () => setSocketConnected(false)
+    const handleNewPrediction = (prediction) => {
+      setLatestPrediction(prediction)
+      setRecentPredictions((prev) => [prediction, ...prev].slice(0, 40))
+      endpoints.distribution().then(({ data }) => setActivityDistribution(data?.data || [])).catch(() => {})
+    }
+
     socket.connect()
     setSocketConnected(socket.connected)
     socket.on('connect', handleConnect)
     socket.on('disconnect', handleDisconnect)
-    socket.on('prediction', setLatestPrediction)
+    socket.on('prediction', handleNewPrediction)
     return () => {
       socket.off('connect', handleConnect)
       socket.off('disconnect', handleDisconnect)
-      socket.off('prediction', setLatestPrediction)
+      socket.off('prediction', handleNewPrediction)
       socket.disconnect()
     }
   }, [])
@@ -119,27 +146,246 @@ function App() {
           <div className="topbar-left"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={21} /></button><div><span className="eyebrow">Workspace / {pageTitle}</span><h1>{pageTitle}</h1></div></div>
           <div className="topbar-actions"><div className="stream-status"><span className={`status-dot ${socketConnected ? '' : 'status-offline'}`} /><span>Live stream</span><b>{socketConnected ? 'Connected' : 'Disconnected'}</b></div><button className="icon-button" aria-label="Notifications"><Bell size={18} /><span className="notification-dot" /></button><div className="topbar-avatar">RS</div></div>
         </header>
-        <div className="page-content"><Routes><Route path="/" element={<Dashboard activity={currentActivity} prediction={latestPrediction} systemStatus={systemStatus} socketConnected={socketConnected} />} /><Route path="/monitoring" element={<LiveMonitoring />} /><Route path="/history" element={<History />} /><Route path="/analytics" element={<Analytics />} /><Route path="/csi-signal" element={<CSISignal />} /><Route path="/model" element={<Model />} /><Route path="/settings" element={<Settings />} /><Route path="*" element={<Placeholder title={pageTitle} />} /></Routes></div>
+        <div className="page-content"><Routes><Route path="/" element={<Dashboard activity={currentActivity} prediction={latestPrediction} recentPredictions={recentPredictions} distribution={activityDistribution} systemStatus={systemStatus} socketConnected={socketConnected} />} /><Route path="/monitoring" element={<LiveMonitoring />} /><Route path="/history" element={<History />} /><Route path="/analytics" element={<Analytics />} /><Route path="/csi-signal" element={<CSISignal />} /><Route path="/model" element={<Model />} /><Route path="/settings" element={<Settings />} /><Route path="*" element={<Placeholder title={pageTitle} />} /></Routes></div>
       </main>
     </div>
   )
 }
 
-function Dashboard({ activity, prediction, systemStatus, socketConnected }) {
+function Dashboard({ activity, prediction, recentPredictions, distribution, systemStatus, socketConnected }) {
   const ActivityIcon = activity.icon
-  const currentProbabilities = prediction?.probabilities
-    ? Object.entries(prediction.probabilities).map(([key, value]) => [key, Number(value) * 100])
-    : []
+  const modelClasses = systemStatus?.mlService?.classes || []
+  const probabilitySource = prediction?.probabilities || prediction?.all_probabilities || {}
+  const allProbabilities = (
+    Object.keys(probabilitySource).length
+      ? Object.entries(probabilitySource)
+      : modelClasses.map((name) => [name, 0])
+  )
+    .map(([key, value]) => {
+      const item = getActivity(key)
+      return {
+        key: item.key,
+        label: item.label,
+        color: item.color,
+        percent: Number((Number(value) * 100).toFixed(2)),
+      }
+    })
+    .sort((left, right) => right.percent - left.percent)
+
+  const detectedActivities = (prediction?.detected_activities || [])
+    .map((entry) => ({
+      ...entry,
+      item: getActivity(entry.activity),
+      percent: (Number(entry.confidence) * 100).toFixed(1),
+    }))
+
+  const distributionChart = (distribution?.length ? distribution : modelClasses.map((name) => ({ activity: name, count: 0 })))
+    .map((entry) => {
+      const item = getActivity(entry.activity)
+      return {
+        name: item.label,
+        count: Number(entry.count || 0),
+        color: item.color,
+      }
+    })
+
+  const confidenceTrend = [...recentPredictions]
+    .slice(0, 16)
+    .reverse()
+    .map((row, index) => ({
+      index: `#${index + 1}`,
+      time: row.timestamp ? new Date(row.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : `#${index + 1}`,
+      confidence: Number((Number(row.confidence || 0) * 100).toFixed(1)),
+      activity: getActivity(row.activity).label,
+    }))
+
+  const totalDetections = recentPredictions.length
+  const avgConfidence = totalDetections
+    ? (recentPredictions.reduce((sum, item) => sum + Number(item.confidence || 0), 0) / totalDetections) * 100
+    : null
+  const uniqueDetected = new Set(recentPredictions.map((item) => getActivity(item.activity).key)).size
   const predictionTime = prediction?.timestamp ? new Date(prediction.timestamp).toLocaleTimeString() : null
+  const headcount = prediction?.headcount?.count ?? prediction?.person_count
+
   return <>
-    <section className="page-intro"><div><p className="eyebrow accent">OVERVIEW / REAL-TIME</p><h2>Good morning, research team.</h2><p className="intro-copy">A calm view of the latest activity signals across your monitored space.</p></div><div className="intro-meta"><span className="live-pulse" /> <span>{systemStatus?.mlService?.available ? 'Model ready' : 'Waiting for inference model'}</span><span className="meta-divider" /> {predictionTime || 'No prediction yet'}</div></section>
-    <section className="dashboard-grid">
-      <article className="activity-hero panel"><div className="panel-kicker"><span>Current activity</span><span className="tag tag-live"><span className="status-dot" />{prediction ? 'LIVE' : 'WAITING'}</span></div><div className="activity-hero-main"><div className="activity-orbit"><div className="activity-icon"><ActivityIcon size={37} strokeWidth={1.7} /></div><div className="orbit-ring" /></div><div><div className="activity-name">{prediction ? activity.key : '—'}</div><div className="activity-label">{prediction ? 'Model prediction received' : 'Awaiting CSI input'}</div></div></div><div className="confidence-row"><div><span className="metric-label">Model confidence</span><strong>{prediction ? (prediction.confidence * 100).toFixed(2) : '—'}{prediction && <span>%</span>}</strong></div><div className="confidence-bar"><span style={{ width: `${prediction ? prediction.confidence * 100 : 0}%` }} /></div></div><div className="hero-footer"><span><ShieldCheck size={15} /> {prediction?.modelVersion || 'No model prediction yet'}</span><span>{predictionTime || 'Run a CSI prediction to begin'}</span></div></article>
-      <div className="kpi-stack"><KpiCard label="Total detections" value="1,284" delta="+12.6%" note="vs. last 7 days" icon={Database} /><KpiCard label="Session duration" value="02:18:42" delta="Active" note="since 08:24 today" icon={Radio} /><KpiCard label="Average confidence" value="93.8%" delta="+2.1%" note="vs. last session" icon={Gauge} /></div>
-      <article className="panel probability-panel"><PanelHeader title="Probability breakdown" meta={`${currentProbabilities.length} classes`} /><div className="probability-list">{currentProbabilities.map(([key, value]) => { const item = getActivity(key); return <div className={`probability-item ${key === activity.key ? 'selected' : ''}`} key={key}><span className="probability-label"><span className="probability-swatch" style={{ background: item.color }} />{item.label}</span><span className="probability-track"><span style={{ width: `${Math.max(value, 1.5)}%`, background: item.color }} /></span><strong>{value.toFixed(2)}%</strong></div> })}{!currentProbabilities.length && <p className="table-empty">Probability scores appear after a prediction.</p>}</div></article>
-      <article className="panel timeline-panel"><PanelHeader title="Recent activity" meta={predictionTime || 'No predictions'} />{prediction ? <div className="timeline"><div className="timeline-item"><div className="timeline-marker positive"><ActivityIcon size={14} /></div><div className="timeline-content"><div><strong>{activity.label}</strong><span>{predictionTime}</span></div><div><span className="timeline-confidence">{(prediction.confidence * 100).toFixed(2)}%</span><span className="current-pill">Latest</span></div></div></div></div> : <p className="table-empty">Predictions from the CSI signal page will appear here.</p>}<NavLink className="text-link" to="/history">View full history <ChevronRight size={14} /></NavLink></article>
-      <article className="panel distribution-panel"><PanelHeader title="Activity distribution" meta="Last 7 days" /><div className="mini-chart"><div className="chart-grid-lines"><span /><span /><span /><span /></div><div className="chart-bars">{chartData.map((day) => <div className="chart-column" key={day.name}><div className="bars"><i style={{ height: `${day.walk}%`, background: '#2f7f75' }} /><i style={{ height: `${day.stand}%`, background: '#5a9c85' }} /><i style={{ height: `${day.sit}%`, background: '#c59252' }} /></div><span>{day.name}</span></div>)}</div></div><div className="chart-legend"><span><i style={{ background: '#2f7f75' }} />Walk</span><span><i style={{ background: '#5a9c85' }} />Stand</span><span><i style={{ background: '#c59252' }} />Sit</span></div></article>
-      <article className="panel system-panel"><PanelHeader title="System status" meta="All services" /><div className="system-list"><SystemStatus label="API service" detail="HTTP API" connected={systemStatus?.api?.connected ?? true} /><SystemStatus label="MySQL database" detail={systemStatus?.database?.detail || 'Checking connection'} connected={systemStatus?.database?.connected ?? false} /><SystemStatus label="ML inference service" detail={systemStatus?.mlService?.modelVersion || systemStatus?.mlService?.error || 'Checking connection'} connected={systemStatus?.mlService?.available ?? false} /><SystemStatus label="Demo prediction stream" detail={systemStatus?.mockService?.connected ? 'Generating simulated predictions' : 'Disabled; using model inference'} connected={systemStatus?.mockService?.connected ?? false} /><SystemStatus label="Socket connection" detail="Live prediction events" connected={socketConnected} /></div><div className="system-note"><CircleHelp size={15} /><span>Upload a CSI amplitude file or send a sample array to run inference.</span></div></article>
+    <section className="dash-intro">
+      <div>
+        <p className="eyebrow accent">OVERVIEW / REAL-TIME</p>
+        <h2>Activity intelligence</h2>
+        <p className="dash-intro-sub">Live model predictions, class probabilities, and activity distribution across your CSI stream.</p>
+      </div>
+      <div className="dash-live-pill">
+        <span className="live-pulse" />
+        <span>{systemStatus?.mlService?.available ? `Model ready · ${String(systemStatus.mlService.device || 'cpu').toUpperCase()}` : 'Waiting for inference model'}</span>
+        <span className="meta-divider" />
+        <span>{predictionTime || 'No prediction yet'}</span>
+      </div>
+    </section>
+
+    <section className="dash-grid">
+      <article className="dash-hero">
+        <div className="dash-hero-top">
+          <span>Latest model prediction</span>
+          <span className="tag tag-live"><span className="status-dot" />{prediction ? 'LIVE' : 'WAITING'}</span>
+        </div>
+
+        <div className="dash-hero-main">
+          <div className="dash-hero-icon"><ActivityIcon size={32} strokeWidth={1.8} /></div>
+          <div>
+            <div className="dash-hero-name">{prediction ? activity.label : 'Awaiting CSI'}</div>
+            <div className="dash-hero-meta">
+              {prediction
+                ? `Confidence ${(prediction.confidence * 100).toFixed(2)}%${headcount !== undefined && headcount !== null ? ` · ${headcount} ${headcount === 1 ? 'person' : 'people'} estimated` : ''}`
+                : 'Connect the receiver in Live Monitoring or run CSI inference'}
+            </div>
+          </div>
+        </div>
+
+        {detectedActivities.length > 0 && (
+          <div className="dash-detected-pills">
+            {detectedActivities.map((entry) => (
+              <span className="dash-detected-pill" key={entry.item.key}>
+                {entry.item.label} · {entry.percent}%
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="dash-hero-footer">
+          <span><ShieldCheck size={14} /> {prediction?.modelVersion || systemStatus?.mlService?.modelVersion || 'WiMans HAR'}</span>
+          <span>{predictionTime || 'No active window'}</span>
+        </div>
+      </article>
+
+      <div className="dash-kpis">
+        <article className="panel dash-kpi">
+          <div className="dash-kpi-top"><span>Total detections</span><Database size={16} /></div>
+          <strong className="dash-kpi-value">{totalDetections}</strong>
+          <span className="dash-kpi-sub">{uniqueDetected} distinct activities observed</span>
+        </article>
+        <article className="panel dash-kpi">
+          <div className="dash-kpi-top"><span>Average confidence</span><Gauge size={16} /></div>
+          <strong className="dash-kpi-value">{avgConfidence !== null ? `${avgConfidence.toFixed(1)}%` : '—'}</strong>
+          <span className="dash-kpi-sub">Across recent model windows</span>
+        </article>
+        <article className="panel dash-kpi">
+          <div className="dash-kpi-top"><span>Model classes</span><Radio size={16} /></div>
+          <strong className="dash-kpi-value">{modelClasses.length || allProbabilities.length || 10}</strong>
+          <span className="dash-kpi-sub">{socketConnected ? 'Real-time stream active' : 'Stream disconnected'}</span>
+        </article>
+      </div>
+
+      <article className="panel dash-card dash-span-7">
+        <PanelHeader title="Activity detections by class" meta={`${distributionChart.length} model classes`} />
+        <div className="dash-chart-wrap">
+          {distributionChart.length ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={distributionChart} margin={{ top: 8, right: 12, left: -16, bottom: 20 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#edf2f0" vertical={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#6d7c7a' }} interval={0} angle={-22} textAnchor="end" height={46} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#8b9997' }} />
+                <Tooltip
+                  contentStyle={{ borderRadius: 8, border: '1px solid #dce6e2', fontSize: 12 }}
+                  formatter={(value) => [`${value} detections`, 'Count']}
+                />
+                <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={32}>
+                  {distributionChart.map((entry) => (
+                    <Cell key={entry.name} fill={entry.color} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="dash-empty-chart">No activity distribution available yet.</div>
+          )}
+        </div>
+      </article>
+
+      <article className="panel dash-card dash-span-5">
+        <PanelHeader title="Class probability breakdown" meta={`${allProbabilities.length} classes`} />
+        <div className="dash-prob-grid">
+          {allProbabilities.map((item) => (
+            <div className={`dash-prob-row ${item.key === activity.key && prediction ? 'is-top' : ''}`} key={item.key}>
+              <span className="dash-prob-name">
+                <span className="dash-prob-dot" style={{ background: item.color }} />
+                {item.label}
+              </span>
+              <span className="dash-prob-track">
+                <i style={{ width: `${Math.max(item.percent, 1.5)}%`, background: item.color }} />
+              </span>
+              <strong>{item.percent.toFixed(1)}%</strong>
+            </div>
+          ))}
+        </div>
+      </article>
+
+      <article className="panel dash-card dash-span-7">
+        <PanelHeader title="Confidence trend" meta={`Last ${confidenceTrend.length} predictions`} />
+        <div className="dash-chart-wrap">
+          {confidenceTrend.length ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={confidenceTrend} margin={{ top: 8, right: 12, left: -16, bottom: 4 }}>
+                <defs>
+                  <linearGradient id="dashConfidenceFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#2f7f75" stopOpacity={0.28} />
+                    <stop offset="95%" stopColor="#2f7f75" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#edf2f0" vertical={false} />
+                <XAxis dataKey="time" tick={{ fontSize: 10, fill: '#8b9997' }} />
+                <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: '#8b9997' }} unit="%" />
+                <Tooltip
+                  contentStyle={{ borderRadius: 8, border: '1px solid #dce6e2', fontSize: 12 }}
+                  formatter={(value, _name, props) => [`${value}% (${props.payload.activity})`, 'Confidence']}
+                />
+                <Area type="monotone" dataKey="confidence" stroke="#2f7f75" strokeWidth={2.2} fill="url(#dashConfidenceFill)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="dash-empty-chart">Run predictions to plot model confidence over time.</div>
+          )}
+        </div>
+      </article>
+
+      <article className="panel dash-card dash-span-5">
+        <PanelHeader title="Recent model predictions" meta={`${Math.min(recentPredictions.length, 5)} latest`} />
+        {recentPredictions.length ? (
+          <div className="dash-recent-list">
+            {recentPredictions.slice(0, 5).map((row, index) => {
+              const item = getActivity(row.activity)
+              const RowIcon = item.icon
+              return (
+                <div className="dash-recent-row" key={row.id || `${row.timestamp}-${index}`}>
+                  <div className="dash-recent-left">
+                    <span className="dash-recent-badge" style={{ background: item.color }}><RowIcon size={14} /></span>
+                    <div>
+                      <strong>{item.label}</strong>
+                      <small>{row.modelVersion || 'WiMans HAR'}</small>
+                    </div>
+                  </div>
+                  <div className="dash-recent-right">
+                    <strong>{(Number(row.confidence || 0) * 100).toFixed(1)}%</strong>
+                    <small>{row.timestamp ? new Date(row.timestamp).toLocaleTimeString() : '—'}</small>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="dash-empty-chart">No predictions recorded yet.</div>
+        )}
+        <NavLink className="text-link" to="/history">View full history <ChevronRight size={14} /></NavLink>
+      </article>
+
+      <article className="panel system-panel dash-span-12">
+        <PanelHeader title="System status" meta="All services" />
+        <div className="system-list">
+          <SystemStatus label="API service" detail="HTTP API" connected={systemStatus?.api?.connected ?? true} />
+          <SystemStatus label="MySQL database" detail={systemStatus?.database?.detail || 'Checking connection'} connected={systemStatus?.database?.connected ?? false} />
+          <SystemStatus label="ML inference service" detail={systemStatus?.mlService?.modelVersion || systemStatus?.mlService?.error || 'Checking connection'} connected={systemStatus?.mlService?.available ?? false} />
+          <SystemStatus label="Socket connection" detail="Live prediction & CSI wave events" connected={socketConnected} />
+        </div>
+      </article>
     </section>
   </>
 }

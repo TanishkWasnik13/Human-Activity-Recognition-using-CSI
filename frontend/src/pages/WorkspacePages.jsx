@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Activity, BarChart3, Cpu, Database, Play, Radio, RefreshCw, Search, Signal, SlidersHorizontal, ShieldAlert, TrendingUp, Upload, Wifi, Zap } from 'lucide-react'
+import { Activity, BarChart3, CheckCircle2, Cpu, Database, Download, Play, Radio, RefreshCw, RotateCcw, Search, Signal, SlidersHorizontal, ShieldAlert, TrendingUp, Upload, Wifi, Zap } from 'lucide-react'
 import {
   Area,
   AreaChart,
@@ -191,7 +191,160 @@ export function LiveMonitoring() {
   </PageFrame>
 }
 
-export function History() { const [rows, setRows] = useState([]); const [query, setQuery] = useState(''); const [activity, setActivity] = useState('all'); const [page, setPage] = useState(1); useEffect(() => { endpoints.predictions({ limit: 100 }).then(({ data }) => setRows(data.data || [])).catch(() => {}) }, []); const filtered = rows.filter((row) => `${row.activity} ${row.modelVersion}`.toLowerCase().includes(query.toLowerCase()) && (activity === 'all' || row.activity === activity)); const visible = filtered.slice((page - 1) * 10, page * 10); return <PageFrame eyebrow="AUDIT TRAIL" title="Prediction history" description="Review activity classifications recorded by the active session."><div className="toolbar panel"><div className="search-field"><Search size={16} /><input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} placeholder="Search activity or model" /></div><select value={activity} onChange={(event) => { setActivity(event.target.value); setPage(1) }}><option value="all">All activities</option>{activities.map((item) => <option value={item.key} key={item.key}>{item.label}</option>)}</select><span className="filter-count">{filtered.length} results</span></div><div className="table-panel panel"><table><thead><tr><th>Timestamp</th><th>Activity</th><th>Confidence</th><th>Session</th><th>Model version</th></tr></thead><tbody>{visible.length ? visible.map((row) => <tr key={row.id}><td>{new Date(row.timestamp).toLocaleString()}</td><td><ActivityBadge activity={row.activity} /></td><td>{(row.confidence * 100).toFixed(2)}%</td><td>Demo session</td><td>{row.modelVersion}</td></tr>) : <tr><td colSpan="5" className="table-empty">No predictions match the current filters.</td></tr>}</tbody></table></div>{filtered.length > 10 && <div className="pagination"><button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page} of {Math.ceil(filtered.length / 10)}</span><button disabled={page >= Math.ceil(filtered.length / 10)} onClick={() => setPage(page + 1)}>Next</button></div>}</PageFrame> }
+export function History() {
+  const [rows, setRows] = useState([])
+  const [query, setQuery] = useState('')
+  const [activity, setActivity] = useState('all')
+  const [minConfidence, setMinConfidence] = useState(0)
+  const [expandedId, setExpandedId] = useState(null)
+  const [page, setPage] = useState(1)
+  const [loading, setLoading] = useState(false)
+
+  const loadHistory = () => {
+    setLoading(true)
+    endpoints.predictions({ limit: 100 })
+      .then(({ data }) => setRows(data?.data || []))
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    loadHistory()
+    const handleNewPrediction = (prediction) => {
+      setRows((prev) => [prediction, ...prev].slice(0, 100))
+    }
+    socket.connect()
+    socket.on('prediction', handleNewPrediction)
+    return () => {
+      socket.off('prediction', handleNewPrediction)
+      socket.disconnect()
+    }
+  }, [])
+
+  const filtered = rows.filter((row) => {
+    const item = getActivity(row.activity)
+    const confPercent = Number(row.confidence || 0) * 100
+    const matchesQuery = `${item.label} ${item.key} ${row.modelVersion || ''}`
+      .toLowerCase()
+      .includes(query.toLowerCase())
+    const matchesActivity = activity === 'all' || item.key === activity
+    const matchesConf = confPercent >= minConfidence
+    return matchesQuery && matchesActivity && matchesConf
+  })
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / 10))
+  const visible = filtered.slice((page - 1) * 10, page * 10)
+
+  const exportCsv = () => {
+    const header = 'Timestamp,Activity,Confidence,ModelVersion\n'
+    const body = filtered.map((row) => {
+      const item = getActivity(row.activity)
+      const ts = row.timestamp ? new Date(row.timestamp).toISOString() : ''
+      const conf = (Number(row.confidence || 0) * 100).toFixed(2)
+      return `"${ts}","${item.label}","${conf}%","${row.modelVersion || ''}"`
+    }).join('\n')
+    const blob = new Blob([header + body], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'csi_prediction_history.csv'
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return <PageFrame eyebrow="AUDIT TRAIL" title="Prediction history" description="Search, filter, inspect multi-label scores, and export recorded model predictions.">
+    <div className="panel hs-toolbar">
+      <div className="hs-search">
+        <Search size={15} />
+        <input
+          value={query}
+          onChange={(event) => { setQuery(event.target.value); setPage(1) }}
+          placeholder="Search activity or model version…"
+        />
+      </div>
+      <select className="hs-select" value={activity} onChange={(event) => { setActivity(event.target.value); setPage(1) }}>
+        <option value="all">All activities</option>
+        {activities.map((item) => <option value={item.key} key={item.key}>{item.label}</option>)}
+      </select>
+      <select className="hs-select" value={minConfidence} onChange={(event) => { setMinConfidence(Number(event.target.value)); setPage(1) }}>
+        <option value={0}>Any confidence</option>
+        <option value={50}>Confidence ≥ 50%</option>
+        <option value={75}>Confidence ≥ 75%</option>
+        <option value={90}>Confidence ≥ 90%</option>
+      </select>
+      <span className="filter-count">{filtered.length} results</span>
+      <button type="button" className="rt-secondary-btn" onClick={loadHistory} disabled={loading}>
+        <RefreshCw size={12} style={{ marginRight: 5, verticalAlign: 'middle' }} />
+        Refresh
+      </button>
+      <button type="button" className="rt-secondary-btn" onClick={exportCsv} disabled={!filtered.length}>
+        <Download size={12} style={{ marginRight: 5, verticalAlign: 'middle' }} />
+        Export CSV
+      </button>
+    </div>
+
+    <div className="table-panel panel">
+      <table>
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Activity</th>
+            <th>Confidence</th>
+            <th>Model version</th>
+          </tr>
+        </thead>
+        <tbody>
+          {visible.length ? visible.map((row, index) => {
+            const rowKey = row.id ?? `${row.timestamp}-${index}`
+            const isExpanded = expandedId === rowKey
+            const conf = Number(row.confidence || 0) * 100
+            const detected = Array.isArray(row.detected_activities) ? row.detected_activities : []
+            return (
+              <>
+                <tr key={rowKey} className="hs-row-clickable" onClick={() => setExpandedId(isExpanded ? null : rowKey)}>
+                  <td>{row.timestamp ? new Date(row.timestamp).toLocaleString() : '—'}</td>
+                  <td><ActivityBadge activity={row.activity} /></td>
+                  <td>
+                    <div className="hs-conf-cell">
+                      <span className="hs-conf-bar"><i style={{ width: `${Math.min(100, conf)}%` }} /></span>
+                      <strong>{conf.toFixed(2)}%</strong>
+                    </div>
+                  </td>
+                  <td>{row.modelVersion || 'WiMans HAR'}</td>
+                </tr>
+                {isExpanded && (
+                  <tr key={`${rowKey}-detail`} className="hs-detail-row">
+                    <td colSpan="4">
+                      <div className="hs-detail-pills">
+                        {detected.length
+                          ? detected.map((entry) => (
+                            <span className="hs-detail-pill" key={entry.activity}>
+                              {getActivity(entry.activity).label}: {(Number(entry.confidence) * 100).toFixed(1)}%
+                            </span>
+                          ))
+                          : <span className="hs-detail-pill">Primary: {getActivity(row.activity).label} ({conf.toFixed(1)}%)</span>}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </>
+            )
+          }) : (
+            <tr><td colSpan="4" className="table-empty">No predictions match the current filters.</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+
+    {filtered.length > 10 && (
+      <div className="pagination">
+        <button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+        <span>Page {page} of {totalPages}</span>
+        <button disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next</button>
+      </div>
+    )}
+  </PageFrame>
+}
 
 export function Analytics() {
   const [range, setRange] = useState('All recorded')
@@ -669,7 +822,160 @@ export function Model() {
   </PageFrame>
 }
 
-export function Settings() { const [enabled, setEnabled] = useState({ density: true, stream: true, alerts: true, diagnostics: true }); const settings = [['Appearance', 'Compact data density', 'Use tighter spacing across data panels', 'density'], ['Detection', 'Demo prediction stream', 'Allow simulated predictions to update live monitoring', 'stream'], ['Notifications', 'Fall alerts', 'Show a visible alert when FALL is emitted', 'alerts'], ['System', 'Connection diagnostics', 'Include service health details in the dashboard', 'diagnostics']]; return <PageFrame eyebrow="SYSTEM" title="Settings" description="Control workspace preferences for this browser session."><div className="settings-list">{settings.map(([title, label, detail, key]) => <article className="panel setting-row" key={title}><div><span className="setting-section">{title}</span><h3>{label}</h3><p>{detail}</p></div><button className={`toggle ${enabled[key] ? 'on' : ''}`} aria-label={`Toggle ${label}`} onClick={() => setEnabled((current) => ({ ...current, [key]: !current[key] }))}><span /></button></article>)}</div></PageFrame> }
+const DEFAULT_SETTINGS = {
+  density: true,
+  stream: true,
+  alerts: true,
+  diagnostics: true,
+  minConfidencePercent: 50,
+}
+
+export function Settings() {
+  const [config, setConfig] = useState(() => {
+    try {
+      const saved = localStorage.getItem('wifisense_settings')
+      return saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_SETTINGS
+    } catch {
+      return DEFAULT_SETTINGS
+    }
+  })
+  const [savedNotice, setSavedNotice] = useState(false)
+  const [fallAlerts, setFallAlerts] = useState([])
+  const [systemStatus, setSystemStatus] = useState(null)
+
+  const loadDiagnostics = () => {
+    endpoints.status().then(({ data }) => setSystemStatus(data)).catch(() => {})
+    endpoints.fallAlerts().then(({ data }) => setFallAlerts(data?.data || [])).catch(() => {})
+  }
+
+  useEffect(() => {
+    loadDiagnostics()
+  }, [])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('wifisense_settings', JSON.stringify(config))
+      document.body.dataset.density = config.density ? 'compact' : 'comfortable'
+    } catch {}
+  }, [config])
+
+  const updateSetting = (key, value) => {
+    setConfig((prev) => ({ ...prev, [key]: value }))
+    setSavedNotice(true)
+    setTimeout(() => setSavedNotice(false), 1800)
+  }
+
+  const resetDefaults = () => {
+    setConfig(DEFAULT_SETTINGS)
+    setSavedNotice(true)
+    setTimeout(() => setSavedNotice(false), 1800)
+  }
+
+  const acknowledgeAlert = async (id) => {
+    try {
+      await endpoints.acknowledgeFallAlert(id)
+      setFallAlerts((prev) => prev.map((item) => (item.id === id ? { ...item, acknowledged: true } : item)))
+    } catch {}
+  }
+
+  const toggleItems = [
+    ['Appearance', 'Compact data density', 'Use tighter spacing across workspace tables and cards', 'density'],
+    ['Detection', 'Real-time Socket.IO stream', 'Automatically update panels when new predictions arrive', 'stream'],
+    ['Notifications', 'Fall detection alerts', 'Track and highlight FALL events from the model', 'alerts'],
+    ['System', 'Service diagnostics', 'Show live backend, MySQL, and ML service status', 'diagnostics'],
+  ]
+
+  return <PageFrame eyebrow="SYSTEM" title="Settings" description="Configure persistent workspace preferences, confidence thresholds, and fall alert acknowledgements.">
+    <div className="an-toolbar">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span className="an-meta-note">Preferences are saved automatically in this browser.</span>
+        {savedNotice && <span className="st-saved-badge">Saved</span>}
+      </div>
+      <button type="button" className="rt-secondary-btn" onClick={resetDefaults}>
+        <RotateCcw size={12} style={{ marginRight: 6, verticalAlign: 'middle' }} />
+        Reset defaults
+      </button>
+    </div>
+
+    <div className="st-grid">
+      <div className="st-span-7 st-list">
+        {toggleItems.map(([section, label, detail, key]) => (
+          <article className="panel st-row" key={key}>
+            <div>
+              <span className="setting-section">{section}</span>
+              <h3>{label}</h3>
+              <p>{detail}</p>
+            </div>
+            <button
+              className={`toggle ${config[key] ? 'on' : ''}`}
+              aria-label={`Toggle ${label}`}
+              onClick={() => updateSetting(key, !config[key])}
+            >
+              <span />
+            </button>
+          </article>
+        ))}
+
+        <article className="panel st-slider-row">
+          <div className="st-slider-head">
+            <div>
+              <span className="setting-section">Inference display</span>
+              <h3 style={{ margin: '6px 0 2px', fontSize: 14 }}>Minimum confidence highlight</h3>
+            </div>
+            <strong>{config.minConfidencePercent}%</strong>
+          </div>
+          <input
+            type="range"
+            min="0"
+            max="95"
+            step="5"
+            value={config.minConfidencePercent}
+            onChange={(event) => updateSetting('minConfidencePercent', Number(event.target.value))}
+            className="st-slider"
+          />
+        </article>
+      </div>
+
+      <div className="st-span-5 st-list">
+        <article className="panel rt-card">
+          <div className="panel-header">
+            <h3>Service health</h3>
+            <button type="button" className="rt-secondary-btn" onClick={loadDiagnostics}>Check</button>
+          </div>
+          <div className="rt-specs" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
+            <div className="rt-spec"><span>Backend API</span><strong>{systemStatus?.api?.connected ? 'Connected' : 'Unavailable'}</strong></div>
+            <div className="rt-spec"><span>MySQL DB</span><strong>{systemStatus?.database?.connected ? 'Connected' : 'Offline'}</strong></div>
+            <div className="rt-spec"><span>ML Service</span><strong>{systemStatus?.mlService?.available ? 'Ready' : 'Offline'}</strong></div>
+            <div className="rt-spec"><span>Socket.IO</span><strong>{systemStatus?.socket?.connected ? 'Active' : 'Offline'}</strong></div>
+          </div>
+        </article>
+
+        <article className="panel rt-card">
+          <div className="panel-header"><h3>Fall alert log</h3><span>{fallAlerts.length} events</span></div>
+          {fallAlerts.length ? (
+            <div className="st-alert-list">
+              {fallAlerts.slice(0, 5).map((alert, idx) => (
+                <div className={`st-alert-item ${alert.acknowledged ? 'acked' : ''}`} key={alert.id || idx}>
+                  <div>
+                    <strong>FALL ({(Number(alert.confidence || 0) * 100).toFixed(1)}%)</strong>
+                    <div style={{ color: '#7c8b89' }}>{alert.detectedAt ? new Date(alert.detectedAt).toLocaleString() : 'Recent'}</div>
+                  </div>
+                  {alert.acknowledged ? (
+                    <span style={{ color: '#2f7f75', fontWeight: 700 }}><CheckCircle2 size={14} style={{ verticalAlign: 'middle' }} /> Acked</span>
+                  ) : (
+                    <button type="button" className="rt-secondary-btn" onClick={() => acknowledgeAlert(alert.id)}>Acknowledge</button>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="an-empty" style={{ height: 120 }}>No FALL alerts recorded.</div>
+          )}
+        </article>
+      </div>
+    </div>
+  </PageFrame>
+}
 
 function PageFrame({ eyebrow, title, description, children }) { return <><section className="page-intro"><div><p className="eyebrow accent">{eyebrow}</p><h2>{title}</h2><p className="intro-copy">{description}</p></div><div className="intro-meta"><span className="live-pulse" /> Inference workspace</div></section>{children}</> }
 function ActivityBadge({ activity }) { const item = getActivity(activity); return <span className="activity-badge"><span style={{ background: item.color }} />{item.label}</span> }

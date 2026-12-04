@@ -116,7 +116,7 @@ function App() {
       <aside className={`sidebar ${sidebarOpen ? 'is-open' : ''}`}>
         <div className="brand-lockup">
           <div className="brand-mark"><Wifi size={19} strokeWidth={2.4} /></div>
-          <div><strong>WiFiSense</strong><span>HAR research console</span></div>
+          <div><strong>WiFiSense</strong><span>Wi-Fi CSI HAR</span></div>
           <button className="icon-button sidebar-close" aria-label="Close navigation" onClick={() => setSidebarOpen(false)}><X size={18} /></button>
         </div>
         <div className="sidebar-rule" />
@@ -134,17 +134,13 @@ function App() {
             </div>
           ))}
         </nav>
-        <div className="sidebar-footer">
-          <div className="connection-mini"><span className="status-dot" /><span>System nominal</span><ChevronRight size={14} /></div>
-          <div className="profile-mini"><div className="avatar">RS</div><div><strong>Research studio</strong><span>Administrator</span></div><SlidersHorizontal size={15} /></div>
-        </div>
       </aside>
       {sidebarOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
 
       <main className="main-shell">
         <header className="topbar">
-          <div className="topbar-left"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={21} /></button><div><span className="eyebrow">Workspace / {pageTitle}</span><h1>{pageTitle}</h1></div></div>
-          <div className="topbar-actions"><div className="stream-status"><span className={`status-dot ${socketConnected ? '' : 'status-offline'}`} /><span>Live stream</span><b>{socketConnected ? 'Connected' : 'Disconnected'}</b></div><button className="icon-button" aria-label="Notifications"><Bell size={18} /><span className="notification-dot" /></button><div className="topbar-avatar">RS</div></div>
+          <div className="topbar-left"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={21} /></button><div><h1>{pageTitle}</h1></div></div>
+          <div className="topbar-actions"><div className="stream-status"><span className={`status-dot ${socketConnected ? '' : 'status-offline'}`} /><span>Live stream</span><b>{socketConnected ? 'Connected' : 'Disconnected'}</b></div></div>
         </header>
         <div className="page-content"><Routes><Route path="/" element={<Dashboard activity={currentActivity} prediction={latestPrediction} recentPredictions={recentPredictions} distribution={activityDistribution} systemStatus={systemStatus} socketConnected={socketConnected} />} /><Route path="/monitoring" element={<LiveMonitoring />} /><Route path="/history" element={<History />} /><Route path="/analytics" element={<Analytics />} /><Route path="/csi-signal" element={<CSISignal />} /><Route path="/model" element={<Model />} /><Route path="/settings" element={<Settings />} /><Route path="*" element={<Placeholder title={pageTitle} />} /></Routes></div>
       </main>

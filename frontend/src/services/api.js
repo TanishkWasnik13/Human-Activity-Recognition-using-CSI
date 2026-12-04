@@ -1,0 +1,18 @@
+import axios from 'axios'
+
+export const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || 'http://localhost:4000/api', timeout: 5000 })
+export const endpoints = {
+  predictions: (params) => api.get('/predictions', { params }),
+  latestPrediction: () => api.get('/predictions/latest'),
+  status: () => api.get('/system/status'),
+  model: () => api.get('/model'),
+  distribution: () => api.get('/analytics/activity-distribution'),
+  timeline: () => api.get('/analytics/timeline'),
+  mlStatus: () => api.get('/ml/status'),
+  predict: (samples) => api.post('/inference/predict', { samples }),
+  predictFile: (file) => api.post('/inference/predict-file', file, {
+    headers: { 'Content-Type': 'application/octet-stream' },
+    params: { filename: file.name },
+    timeout: 60000,
+  }),
+}

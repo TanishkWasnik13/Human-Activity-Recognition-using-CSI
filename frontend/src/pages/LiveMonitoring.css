@@ -1,0 +1,156 @@
+.live-wave-panel {
+  padding: 22px;
+}
+
+.live-wave-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.live-wave-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #2f7f75;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.live-wave-title-group h3 {
+  margin: 6px 0 0;
+  color: #273b3b;
+  font: 600 17px 'Space Grotesk', sans-serif;
+}
+
+.live-wave-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.live-wave-source {
+  height: 36px;
+  padding: 0 12px;
+  color: #425553;
+  background: #fbfcfb;
+  border: 1px solid #dce6e2;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.live-wave-source:disabled {
+  background: #f4f7f6;
+  color: #7c8b89;
+}
+
+.live-wave-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.live-wave-btn.disconnect {
+  color: #9f3e34;
+  background: #f9ebe9;
+}
+
+.live-wave-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.live-wave-error {
+  margin: 0 0 12px;
+  color: #b5584d;
+  font-size: 12px;
+}
+
+.live-wave-canvas {
+  height: 260px;
+  border: 1px solid #e6eeeb;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #f8fbfa 0%, #ffffff 100%);
+  overflow: hidden;
+}
+
+.live-wave-canvas svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.live-wave-grid {
+  fill: none;
+  stroke: #e9efed;
+  stroke-width: 1;
+}
+
+.live-wave-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 20px;
+  color: #8b9997;
+  font-size: 12px;
+  text-align: center;
+}
+
+.live-wave-empty p {
+  margin: 0;
+  max-width: 480px;
+  line-height: 1.5;
+}
+
+.live-wave-footer {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #edf2f0;
+}
+
+.live-wave-metric span {
+  display: block;
+  color: #7e8d8b;
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+
+.live-wave-metric strong {
+  color: #273b3b;
+  font-size: 13px;
+}
+
+@media (max-width: 680px) {
+  .live-wave-panel {
+    padding: 16px;
+  }
+
+  .live-wave-controls {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .live-wave-footer {
+    grid-template-columns: 1fr;
+  }
+}

@@ -4,5 +4,5 @@
   "private": true,
   "type": "module",
   "scripts": { "dev": "node --watch server.js", "start": "node server.js" },
-  "dependencies": { "cors": "latest", "dotenv": "latest", "express": "latest", "helmet": "latest", "mysql2": "latest", "socket.io": "latest" }
+  "dependencies": { "cors": "latest", "dotenv": "latest", "express": "latest", "helmet": "latest", "multer": "latest", "mysql2": "latest", "socket.io": "latest" }
 }

@@ -1,27 +1,173 @@
 import { useEffect, useState } from 'react'
-import { Activity, AlertTriangle, BarChart3, Database, Radio, Search, SlidersHorizontal, Wifi, Zap } from 'lucide-react'
+import { Activity, BarChart3, Database, Radio, Search, Signal, SlidersHorizontal, Upload, Wifi, Zap } from 'lucide-react'
 import { endpoints } from '../services/api'
 import { socket } from '../services/socket'
 import { activities, getActivity } from '../data/activityConfig'
+import './LiveMonitoring.css'
 
 export function LiveMonitoring() {
-  const [prediction, setPrediction] = useState(null)
-  const [connected, setConnected] = useState(false)
-  const [acknowledged, setAcknowledged] = useState(false)
-  useEffect(() => {
-    endpoints.latestPrediction().then(({ data }) => data && setPrediction(data)).catch(() => {})
-    socket.connect()
-    setConnected(socket.connected)
-    socket.on('connect', () => setConnected(true))
-    socket.on('disconnect', () => setConnected(false))
-    socket.on('prediction', (nextPrediction) => { setPrediction(nextPrediction); setAcknowledged(false) })
-    return () => { socket.off('prediction'); socket.disconnect() }
-  }, [])
-  const item = getActivity(prediction?.activity)
-  const ActivityIcon = item.icon
-  const isFall = prediction?.activity === 'FALL'
+  const [receiver, setReceiver] = useState({
+    connected: false,
+    source: 'Wi-Fi CSI Receiver',
+    packetsReceived: 0,
+    bufferCount: 0,
+    windowSize: 2900,
+    processing: false,
+    waveHistory: [],
+    latestPrediction: null,
+  })
+  const [sourceInput, setSourceInput] = useState('Wi-Fi CSI Receiver')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
 
-  return <PageFrame eyebrow="REAL-TIME STREAM" title="Live monitoring" description="Watch model predictions after a CSI sample is submitted.">{isFall && !acknowledged && <div className="fall-alert"><AlertTriangle size={19} /><div><strong>Fall detected by the HAR system.</strong><span>{new Date(prediction.timestamp || Date.now()).toLocaleTimeString()} · {(prediction.confidence * 100).toFixed(2)}% confidence</span></div><button onClick={() => setAcknowledged(true)}>Acknowledge</button></div>}<div className="monitor-grid"><article className="monitor-current panel"><div className="panel-header"><h3>Current output</h3><span className={connected ? 'stream-good' : ''}>{connected ? 'Socket connected' : 'Waiting for socket'}</span></div><div className="monitor-activity"><ActivityIcon size={30} /><div><span>Detected activity</span><strong>{prediction ? item.key : '—'}</strong><small>{prediction ? `${(prediction.confidence * 100).toFixed(2)}% confidence` : 'No model prediction yet'}</small></div></div><div className="monitor-meta"><span><strong>Model</strong>{prediction?.modelVersion || 'Awaiting inference'}</span><span><strong>Transport</strong>Socket.IO</span><span><strong>Mode</strong>{prediction?.modelVersion === 'MOCK-1.0' ? 'Simulated' : 'Model inference'}</span></div></article><article className="panel signal-preview"><div className="panel-header"><h3>Signal preview</h3><span>Amplitude input</span></div><div className="signal-lines">{Array.from({ length: 34 }, (_, index) => <i key={index} style={{ height: `${25 + ((index * 17) % 65)}%` }} />)}</div><p><Radio size={14} /> Submit an amplitude sample to receive a live prediction.</p></article></div><PredictionList predictions={prediction ? [prediction] : []} /></PageFrame>
+  useEffect(() => {
+    endpoints.receiverStatus()
+      .then(({ data }) => {
+        setReceiver(data)
+        if (data.source) setSourceInput(data.source)
+      })
+      .catch(() => {})
+
+    const handleReceiverStatus = (status) => {
+      setReceiver((prev) => ({ ...prev, ...status }))
+    }
+
+    const handleWave = (payload) => {
+      setReceiver((prev) => ({
+        ...prev,
+        connected: true,
+        waveHistory: payload.waveHistory || prev.waveHistory,
+        packetsReceived: payload.packetsReceived ?? prev.packetsReceived,
+        bufferCount: payload.bufferCount ?? prev.bufferCount,
+        windowSize: payload.windowSize ?? prev.windowSize,
+      }))
+    }
+
+    const handlePrediction = (prediction) => {
+      setReceiver((prev) => ({ ...prev, latestPrediction: prediction }))
+    }
+
+    socket.connect()
+    socket.on('receiver-status', handleReceiverStatus)
+    socket.on('csi-wave', handleWave)
+    socket.on('prediction', handlePrediction)
+    return () => {
+      socket.off('receiver-status', handleReceiverStatus)
+      socket.off('csi-wave', handleWave)
+      socket.off('prediction', handlePrediction)
+      socket.disconnect()
+    }
+  }, [])
+
+  const toggleReceiver = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      const { data } = receiver.connected
+        ? await endpoints.disconnectReceiver()
+        : await endpoints.connectReceiver({ source: sourceInput })
+      setReceiver(data)
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Could not update receiver connection.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const values = receiver.waveHistory || []
+  const hasWave = values.length > 1
+  const minimum = hasWave ? Math.min(...values) : 0
+  const maximum = hasWave ? Math.max(...values) : 1
+  const spread = maximum - minimum || 1
+  const linePath = hasWave
+    ? values.map((value, index) => {
+      const x = (index / (values.length - 1)) * 900
+      const y = 185 - ((value - minimum) / spread) * 150
+      return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`
+    }).join(' ')
+    : ''
+  const areaPath = hasWave ? `${linePath} L900 210 L0 210 Z` : ''
+  const bufferPercent = receiver.windowSize
+    ? Math.min(100, Math.round((receiver.bufferCount / receiver.windowSize) * 100))
+    : 0
+  const latestActivity = receiver.latestPrediction ? getActivity(receiver.latestPrediction.activity) : null
+
+  return <PageFrame eyebrow="LIVE MONITOR" title="Live monitoring" description="Connect the CSI receiver to capture live signal waves, process packets, and stream windows to the model.">
+    <section className="live-wave-panel panel">
+      <header className="live-wave-header">
+        <div className="live-wave-title-group">
+          <div className="live-wave-kicker">
+            <Radio size={14} />
+            <span>{receiver.connected ? (hasWave ? 'CAPTURING CSI SIGNAL' : 'RECEIVER CONNECTED · LISTENING') : 'RECEIVER DISCONNECTED'}</span>
+          </div>
+          <h3>Live CSI signal wave</h3>
+        </div>
+
+        <div className="live-wave-controls">
+          <input
+            className="live-wave-source"
+            value={sourceInput}
+            onChange={(event) => setSourceInput(event.target.value)}
+            disabled={receiver.connected || busy}
+            aria-label="Receiver name"
+            placeholder="Receiver source"
+          />
+          <button
+            className={receiver.connected ? 'live-wave-btn disconnect' : 'button-primary live-wave-btn'}
+            disabled={busy}
+            onClick={toggleReceiver}
+          >
+            <Wifi size={14} />
+            {busy ? 'Updating…' : receiver.connected ? 'Disconnect receiver' : 'Connect receiver'}
+          </button>
+        </div>
+      </header>
+
+      {error && <p className="live-wave-error" role="alert">{error}</p>}
+
+      <div className="live-wave-canvas">
+        {hasWave
+          ? <svg viewBox="0 0 900 210" preserveAspectRatio="none" role="img" aria-label="Live CSI signal waveform">
+            <defs>
+              <linearGradient id="csiWaveFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#347e72" stopOpacity="0.24" />
+                <stop offset="100%" stopColor="#347e72" stopOpacity="0.01" />
+              </linearGradient>
+            </defs>
+            <path className="live-wave-grid" d="M0 35H900 M0 90H900 M0 145H900 M0 195H900" />
+            <path d={areaPath} fill="url(#csiWaveFill)" />
+            <path d={linePath} fill="none" stroke="#2f7f75" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" />
+          </svg>
+          : <div className="live-wave-empty">
+            <Signal size={24} />
+            <p>{receiver.connected
+              ? 'Receiver connected. Waiting for incoming CSI packets on POST /api/receiver/packets or Socket.IO csi-packets…'
+              : 'Connect the CSI receiver to capture and visualize the live signal wave.'}</p>
+          </div>}
+      </div>
+
+      <footer className="live-wave-footer">
+        <div className="live-wave-metric">
+          <span>Captured packets</span>
+          <strong>{receiver.packetsReceived}</strong>
+        </div>
+        <div className="live-wave-metric">
+          <span>Model window buffer</span>
+          <strong>{receiver.bufferCount} / {receiver.windowSize} ({bufferPercent}%)</strong>
+        </div>
+        <div className="live-wave-metric">
+          <span>Model inference</span>
+          <strong>
+            {receiver.processing
+              ? 'Processing window…'
+              : latestActivity
+                ? `${latestActivity.label} (${(receiver.latestPrediction.confidence * 100).toFixed(1)}%)`
+                : 'Awaiting full window'}
+          </strong>
+        </div>
+      </footer>
+    </section>
+  </PageFrame>
 }
 
 export function History() { const [rows, setRows] = useState([]); const [query, setQuery] = useState(''); const [activity, setActivity] = useState('all'); const [page, setPage] = useState(1); useEffect(() => { endpoints.predictions({ limit: 100 }).then(({ data }) => setRows(data.data || [])).catch(() => {}) }, []); const filtered = rows.filter((row) => `${row.activity} ${row.modelVersion}`.toLowerCase().includes(query.toLowerCase()) && (activity === 'all' || row.activity === activity)); const visible = filtered.slice((page - 1) * 10, page * 10); return <PageFrame eyebrow="AUDIT TRAIL" title="Prediction history" description="Review activity classifications recorded by the active session."><div className="toolbar panel"><div className="search-field"><Search size={16} /><input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} placeholder="Search activity or model" /></div><select value={activity} onChange={(event) => { setActivity(event.target.value); setPage(1) }}><option value="all">All activities</option>{activities.map((item) => <option value={item.key} key={item.key}>{item.label}</option>)}</select><span className="filter-count">{filtered.length} results</span></div><div className="table-panel panel"><table><thead><tr><th>Timestamp</th><th>Activity</th><th>Confidence</th><th>Session</th><th>Model version</th></tr></thead><tbody>{visible.length ? visible.map((row) => <tr key={row.id}><td>{new Date(row.timestamp).toLocaleString()}</td><td><ActivityBadge activity={row.activity} /></td><td>{(row.confidence * 100).toFixed(2)}%</td><td>Demo session</td><td>{row.modelVersion}</td></tr>) : <tr><td colSpan="5" className="table-empty">No predictions match the current filters.</td></tr>}</tbody></table></div>{filtered.length > 10 && <div className="pagination"><button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page} of {Math.ceil(filtered.length / 10)}</span><button disabled={page >= Math.ceil(filtered.length / 10)} onClick={() => setPage(page + 1)}>Next</button></div>}</PageFrame> }
@@ -60,7 +206,6 @@ export function Settings() { const [enabled, setEnabled] = useState({ density: t
 
 function PageFrame({ eyebrow, title, description, children }) { return <><section className="page-intro"><div><p className="eyebrow accent">{eyebrow}</p><h2>{title}</h2><p className="intro-copy">{description}</p></div><div className="intro-meta"><span className="live-pulse" /> Inference workspace</div></section>{children}</> }
 function ActivityBadge({ activity }) { const item = getActivity(activity); return <span className="activity-badge"><span style={{ background: item.color }} />{item.label}</span> }
-function PredictionList({ predictions }) { return <article className="panel prediction-list"><div className="panel-header"><h3>Latest predictions</h3><span>Live feed</span></div>{predictions.length ? predictions.map((prediction, index) => <div className="prediction-row" key={`${prediction.timestamp}-${index}`}><div><ActivityBadge activity={prediction.activity} /><span className="prediction-model">{prediction.modelVersion}</span></div><strong>{(prediction.confidence * 100).toFixed(2)}%</strong><span>{prediction.timestamp ? new Date(prediction.timestamp).toLocaleTimeString() : ''}</span><PredictionDetails prediction={prediction} /></div>) : <p className="table-empty">Predictions will appear when inference runs.</p>}</article> }
 function PredictionDetails({ prediction }) {
   const detected = Array.isArray(prediction.detected_activities) && prediction.detected_activities.length
     ? prediction.detected_activities

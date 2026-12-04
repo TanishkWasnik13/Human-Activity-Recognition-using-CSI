@@ -2,15 +2,21 @@ import express from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
 import dotenv from 'dotenv'
+import multer from 'multer'
 import path from 'node:path'
 import { checkDatabase, pool } from './config/database.js'
-import { getMlStatus, predictFileWithMl, predictWithMl } from './services/mlService.js'
+import { getMlStatus, predictFileWithMl, predictPairedWithMl, predictWithMl } from './services/mlService.js'
+import { connectReceiver, disconnectReceiver, getReceiverStatus, ingestReceiverPackets } from './services/receiverService.js'
 
 dotenv.config()
 const app = express()
 app.use(helmet())
 app.use(cors({ origin: [process.env.CLIENT_ORIGIN || 'http://localhost:5173', 'http://127.0.0.1:5173'] }))
 app.use(express.json({ limit: '100mb' }))
+const pairedCaptureUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 100 * 1024 * 1024, files: 2 },
+}).fields([{ name: 'amplitude', maxCount: 1 }, { name: 'phase', maxCount: 1 }])
 
 app.get('/', (_req, res) => res.json({ service: 'wifisense-api', status: 'ok', endpoints: ['GET /api/health', 'GET /api/system/status', 'POST /api/inference/predict', 'POST /api/inference/predict-file'] }))
 
@@ -77,6 +83,68 @@ app.post('/api/inference/predict-file', express.raw({ type: 'application/octet-s
     const prediction = await predictFileWithMl(req.body, filename)
     await publishPrediction(req, prediction)
     res.status(201).json(prediction)
+  } catch (error) {
+    res.status(error.status || 503).json({ error: error.message })
+  }
+})
+app.post('/api/inference/predict-paired', (req, res, next) => {
+  pairedCaptureUpload(req, res, (error) => {
+    if (error) return res.status(error.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: error.message })
+    next()
+  })
+}, async (req, res) => {
+  const uploaded = req.files || {}
+  const amplitude = uploaded.amplitude?.[0]
+  const phase = uploaded.phase?.[0]
+  if (!amplitude || !phase) return res.status(400).json({ error: 'Upload both amplitude and phase .npy files.' })
+  if (path.extname(amplitude.originalname).toLowerCase() !== '.npy' || path.extname(phase.originalname).toLowerCase() !== '.npy') {
+    return res.status(400).json({ error: 'Both amplitude and phase inputs must be .npy files.' })
+  }
+
+  const sampleRate = Number(req.body.sample_rate_hz)
+  if (!Number.isFinite(sampleRate) || sampleRate <= 0) return res.status(400).json({ error: 'Packet rate must be a positive number.' })
+
+  try {
+    const comparison = await predictPairedWithMl({
+      amplitude,
+      phase,
+      environment: String(req.body.environment || ''),
+      wifiBand: String(req.body.wifi_band || ''),
+    })
+    const prediction = {
+      ...comparison.v3,
+      headcount: {
+        count: comparison.v3.person_count,
+        confidence: comparison.v3.count_confidence,
+        modelVersion: comparison.v3.modelVersion,
+      },
+      modelComparison: { v3: comparison.v3, ampOnly: comparison.amp_only },
+      signalPreview: comparison.signal_preview,
+      capture: {
+        packetCount: comparison.packet_count,
+        sampleRateHz: sampleRate,
+        durationSeconds: comparison.packet_count / sampleRate,
+        environment: String(req.body.environment),
+        wifiBand: String(req.body.wifi_band),
+      },
+    }
+    await publishPrediction(req, prediction)
+    res.status(201).json(prediction)
+  } catch (error) {
+    res.status(error.status || 503).json({ error: error.message })
+  }
+})
+app.get('/api/receiver/status', (_req, res) => res.json(getReceiverStatus()))
+app.post('/api/receiver/connect', (req, res) => res.json(connectReceiver({ source: req.body?.source }, req.app.get('io'))))
+app.post('/api/receiver/disconnect', (req, res) => res.json(disconnectReceiver(req.app.get('io'))))
+app.post('/api/receiver/packets', async (req, res) => {
+  try {
+    const result = await ingestReceiverPackets({
+      packets: req.body?.packets,
+      io: req.app.get('io'),
+      savePrediction,
+    })
+    res.status(202).json(result)
   } catch (error) {
     res.status(error.status || 503).json({ error: error.message })
   }

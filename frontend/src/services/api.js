@@ -9,10 +9,14 @@ export const endpoints = {
   distribution: () => api.get('/analytics/activity-distribution'),
   timeline: () => api.get('/analytics/timeline'),
   mlStatus: () => api.get('/ml/status'),
+  receiverStatus: () => api.get('/receiver/status'),
+  connectReceiver: (payload) => api.post('/receiver/connect', payload),
+  disconnectReceiver: () => api.post('/receiver/disconnect'),
   predict: (samples) => api.post('/inference/predict', { samples }),
   predictFile: (file) => api.post('/inference/predict-file', file, {
     headers: { 'Content-Type': 'application/octet-stream' },
     params: { filename: file.name },
     timeout: 60000,
   }),
+  predictPairedCapture: (formData) => api.post('/inference/predict-paired', formData, { timeout: 60000 }),
 }

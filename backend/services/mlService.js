@@ -58,3 +58,18 @@ export async function predictFileWithMl(buffer, filename) {
   const response = await fetch(`${mlServiceUrl}/predict-file`, { method: 'POST', body: form })
   return normalizePrediction(await readResponse(response))
 }
+
+export async function predictPairedWithMl({ amplitude, phase, environment, wifiBand }) {
+  const form = new FormData()
+  form.append('amplitude', new Blob([amplitude.buffer]), amplitude.originalname)
+  form.append('phase', new Blob([phase.buffer]), phase.originalname)
+  form.append('environment', environment)
+  form.append('wifi_band', wifiBand)
+  const response = await fetch(`${mlServiceUrl}/predict-paired`, { method: 'POST', body: form })
+  const payload = await readResponse(response)
+  return {
+    ...payload,
+    v3: normalizePrediction(payload.v3),
+    amp_only: normalizePrediction(payload.amp_only),
+  }
+}

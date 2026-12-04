@@ -1,9 +1,29 @@
 import { useEffect, useState } from 'react'
-import { Activity, BarChart3, Database, Radio, Search, Signal, SlidersHorizontal, Upload, Wifi, Zap } from 'lucide-react'
+import { Activity, BarChart3, Database, Radio, Search, Signal, SlidersHorizontal, ShieldAlert, TrendingUp, Upload, Wifi, Zap } from 'lucide-react'
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  PolarAngleAxis,
+  PolarGrid,
+  PolarRadiusAxis,
+  Radar,
+  RadarChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 import { endpoints } from '../services/api'
 import { socket } from '../services/socket'
 import { activities, getActivity } from '../data/activityConfig'
 import './LiveMonitoring.css'
+import './Analytics.css'
 
 export function LiveMonitoring() {
   const [receiver, setReceiver] = useState({
@@ -172,7 +192,260 @@ export function LiveMonitoring() {
 
 export function History() { const [rows, setRows] = useState([]); const [query, setQuery] = useState(''); const [activity, setActivity] = useState('all'); const [page, setPage] = useState(1); useEffect(() => { endpoints.predictions({ limit: 100 }).then(({ data }) => setRows(data.data || [])).catch(() => {}) }, []); const filtered = rows.filter((row) => `${row.activity} ${row.modelVersion}`.toLowerCase().includes(query.toLowerCase()) && (activity === 'all' || row.activity === activity)); const visible = filtered.slice((page - 1) * 10, page * 10); return <PageFrame eyebrow="AUDIT TRAIL" title="Prediction history" description="Review activity classifications recorded by the active session."><div className="toolbar panel"><div className="search-field"><Search size={16} /><input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} placeholder="Search activity or model" /></div><select value={activity} onChange={(event) => { setActivity(event.target.value); setPage(1) }}><option value="all">All activities</option>{activities.map((item) => <option value={item.key} key={item.key}>{item.label}</option>)}</select><span className="filter-count">{filtered.length} results</span></div><div className="table-panel panel"><table><thead><tr><th>Timestamp</th><th>Activity</th><th>Confidence</th><th>Session</th><th>Model version</th></tr></thead><tbody>{visible.length ? visible.map((row) => <tr key={row.id}><td>{new Date(row.timestamp).toLocaleString()}</td><td><ActivityBadge activity={row.activity} /></td><td>{(row.confidence * 100).toFixed(2)}%</td><td>Demo session</td><td>{row.modelVersion}</td></tr>) : <tr><td colSpan="5" className="table-empty">No predictions match the current filters.</td></tr>}</tbody></table></div>{filtered.length > 10 && <div className="pagination"><button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page} of {Math.ceil(filtered.length / 10)}</span><button disabled={page >= Math.ceil(filtered.length / 10)} onClick={() => setPage(page + 1)}>Next</button></div>}</PageFrame> }
 
-export function Analytics() { const [range, setRange] = useState('Last 7 days'); const [summary, setSummary] = useState(null); useEffect(() => { endpoints.timeline().then(({ data }) => setSummary({ total: data.data?.length || 0 })).catch(() => {}) }, []); return <PageFrame eyebrow="RESEARCH INSIGHTS" title="Analytics" description="Understand activity frequency and confidence across observation windows."><div className="analytics-cards"><StatCard label="Total detections" value={summary?.total || '—'} icon={Database} /><StatCard label="Average confidence" value="93.8%" icon={Zap} /><StatCard label="Active sessions" value="01" icon={Activity} /></div><div className="analytics-layout"><article className="panel chart-placeholder"><div className="panel-header"><h3>Activity frequency</h3><span>{range}</span></div><div className="large-bars">{[42, 64, 51, 78, 58, 87, 72].map((height, index) => <span key={index} style={{ height: `${height}%` }}><i /></span>)}</div></article><article className="panel insight-panel"><div className="panel-header"><h3>Window</h3><span>Summary</span></div>{['Last 7 days', 'Last 30 days', 'Today'].map((option) => <button className={`range-button ${range === option ? 'active' : ''}`} onClick={() => setRange(option)} key={option}>{option}</button>)}<p>Walk remains the most frequently observed activity in the current demo window.</p></article></div></PageFrame> }
+export function Analytics() {
+  const [range, setRange] = useState('All recorded')
+  const [predictions, setPredictions] = useState([])
+  const [modelClasses, setModelClasses] = useState([])
+
+  useEffect(() => {
+    endpoints.predictions({ limit: 100 }).then(({ data }) => setPredictions(data?.data || [])).catch(() => {})
+    endpoints.mlStatus().then(({ data }) => setModelClasses(data?.classes || [])).catch(() => {})
+
+    const handleNewPrediction = (prediction) => {
+      setPredictions((prev) => [prediction, ...prev].slice(0, 100))
+    }
+
+    socket.connect()
+    socket.on('prediction', handleNewPrediction)
+    return () => {
+      socket.off('prediction', handleNewPrediction)
+      socket.disconnect()
+    }
+  }, [])
+
+  const rangeMsMap = {
+    'Last 15 min': 15 * 60 * 1000,
+    'Last 1 hour': 60 * 60 * 1000,
+    'Last 24 hours': 24 * 60 * 60 * 1000,
+    'All recorded': Infinity,
+  }
+
+  const now = Date.now()
+  const cutoff = rangeMsMap[range] ?? Infinity
+  const filtered = predictions.filter((row) => {
+    if (cutoff === Infinity || !row.timestamp) return true
+    const ts = new Date(row.timestamp).getTime()
+    return Number.isFinite(ts) && now - ts <= cutoff
+  })
+
+  const totalDetections = filtered.length
+  const avgConfidence = totalDetections
+    ? (filtered.reduce((sum, item) => sum + Number(item.confidence || 0), 0) / totalDetections) * 100
+    : null
+  const fallCount = filtered.filter((item) => getActivity(item.activity).key === 'FALL').length
+
+  const classMap = new Map()
+  for (const row of filtered) {
+    const item = getActivity(row.activity)
+    const entry = classMap.get(item.key) || {
+      key: item.key,
+      name: item.label,
+      color: item.color,
+      count: 0,
+      confSum: 0,
+    }
+    entry.count += 1
+    entry.confSum += Number(row.confidence || 0) * 100
+    classMap.set(item.key, entry)
+  }
+
+  const classStats = [...classMap.values()]
+    .map((entry) => ({
+      ...entry,
+      avgConfidence: Number((entry.confSum / entry.count).toFixed(1)),
+      share: totalDetections ? Number(((entry.count / totalDetections) * 100).toFixed(1)) : 0,
+    }))
+    .sort((left, right) => right.count - left.count)
+
+  const dominant = classStats[0] || null
+  const highestConfClass = [...classStats].sort((left, right) => right.avgConfidence - left.avgConfidence)[0] || null
+  const lowestConfClass = [...classStats].sort((left, right) => left.avgConfidence - right.avgConfidence)[0] || null
+
+  const timelineData = [...filtered]
+    .slice(0, 30)
+    .reverse()
+    .map((row, index) => ({
+      label: row.timestamp ? new Date(row.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : `#${index + 1}`,
+      confidence: Number((Number(row.confidence || 0) * 100).toFixed(1)),
+      activity: getActivity(row.activity).label,
+    }))
+
+  const radarKeys = modelClasses.length ? modelClasses : ['empty', 'nothing', 'walk', 'rotation', 'jump', 'wave', 'lie_down', 'pick_up', 'sit_down', 'stand_up']
+  const radarData = radarKeys.map((rawKey) => {
+    const item = getActivity(rawKey)
+    let probSum = 0
+    let probCount = 0
+    for (const row of filtered) {
+      const probs = row.all_probabilities || row.probabilities || {}
+      const val = probs[rawKey] ?? probs[item.key]
+      if (val !== undefined && Number.isFinite(Number(val))) {
+        probSum += Number(val) * 100
+        probCount += 1
+      }
+    }
+    return {
+      activity: item.label,
+      score: probCount ? Number((probSum / probCount).toFixed(1)) : 0,
+    }
+  })
+
+  return <PageFrame eyebrow="RESEARCH INSIGHTS" title="Analytics" description="Explore model class share, per-activity confidence, radar probability profiles, and prediction trends.">
+    <div className="an-toolbar">
+      <div className="an-ranges" role="tablist" aria-label="Observation window">
+        {Object.keys(rangeMsMap).map((option) => (
+          <button
+            key={option}
+            className={`an-range-btn ${range === option ? 'active' : ''}`}
+            onClick={() => setRange(option)}
+          >
+            {option}
+          </button>
+        ))}
+      </div>
+      <span className="an-meta-note">Showing {totalDetections} of {predictions.length} recorded predictions</span>
+    </div>
+
+    <div className="an-kpis">
+      <article className="panel an-kpi">
+        <div className="an-kpi-top"><span>Total detections</span><Database size={16} /></div>
+        <strong>{totalDetections}</strong>
+        <span>In {range.toLowerCase()}</span>
+      </article>
+      <article className="panel an-kpi">
+        <div className="an-kpi-top"><span>Average confidence</span><Zap size={16} /></div>
+        <strong>{avgConfidence !== null ? `${avgConfidence.toFixed(1)}%` : '—'}</strong>
+        <span>Mean across predictions</span>
+      </article>
+      <article className="panel an-kpi">
+        <div className="an-kpi-top"><span>Dominant activity</span><TrendingUp size={16} /></div>
+        <strong>{dominant ? dominant.name : '—'}</strong>
+        <span>{dominant ? `${dominant.count} detections (${dominant.share}%)` : 'No data yet'}</span>
+      </article>
+      <article className="panel an-kpi">
+        <div className="an-kpi-top"><span>Classes / Fall alerts</span><ShieldAlert size={16} /></div>
+        <strong>{classStats.length} / {fallCount}</strong>
+        <span>Active classes / FALL events</span>
+      </article>
+    </div>
+
+    <div className="an-grid">
+      <article className="panel an-card an-span-6">
+        <div className="panel-header"><h3>Activity share</h3><span>{classStats.length} observed classes</span></div>
+        {classStats.length ? (
+          <div className="an-donut-wrap">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie data={classStats} dataKey="count" nameKey="name" innerRadius={56} outerRadius={92} paddingAngle={3}>
+                  {classStats.map((entry) => <Cell key={entry.key} fill={entry.color} />)}
+                </Pie>
+                <Tooltip formatter={(value, name) => [`${value} detections`, name]} />
+              </PieChart>
+            </ResponsiveContainer>
+            <div className="an-donut-legend">
+              {classStats.map((entry) => (
+                <div className="an-legend-item" key={entry.key}>
+                  <div className="an-legend-left">
+                    <span className="an-legend-dot" style={{ background: entry.color }} />
+                    <span>{entry.name}</span>
+                  </div>
+                  <strong>{entry.share}%</strong>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="an-empty">No detections in this window yet.</div>
+        )}
+      </article>
+
+      <article className="panel an-card an-span-6">
+        <div className="panel-header"><h3>Mean confidence by activity</h3><span>Model certainty (%)</span></div>
+        <div className="an-chart">
+          {classStats.length ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={classStats} margin={{ top: 8, right: 12, left: -14, bottom: 20 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#edf2f0" vertical={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#6d7c7a' }} interval={0} angle={-20} textAnchor="end" height={44} />
+                <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: '#8b9997' }} unit="%" />
+                <Tooltip formatter={(value) => [`${value}%`, 'Avg confidence']} />
+                <Bar dataKey="avgConfidence" radius={[6, 6, 0, 0]} maxBarSize={34}>
+                  {classStats.map((entry) => <Cell key={entry.key} fill={entry.color} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="an-empty">Run predictions to compare per-class confidence.</div>
+          )}
+        </div>
+      </article>
+
+      <article className="panel an-card an-span-7">
+        <div className="panel-header"><h3>Confidence timeline</h3><span>Last {timelineData.length} predictions</span></div>
+        <div className="an-chart">
+          {timelineData.length ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={timelineData} margin={{ top: 8, right: 12, left: -14, bottom: 8 }}>
+                <defs>
+                  <linearGradient id="anConfGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#2f7f75" stopOpacity={0.28} />
+                    <stop offset="95%" stopColor="#2f7f75" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#edf2f0" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#8b9997' }} minTickGap={24} />
+                <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: '#8b9997' }} unit="%" />
+                <Tooltip formatter={(value, _name, props) => [`${value}% (${props.payload.activity})`, 'Confidence']} />
+                <Area type="monotone" dataKey="confidence" stroke="#2f7f75" strokeWidth={2.2} fill="url(#anConfGradient)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="an-empty">No timeline predictions available in this window.</div>
+          )}
+        </div>
+      </article>
+
+      <article className="panel an-card an-span-5">
+        <div className="panel-header"><h3>CSI probability radar</h3><span>Mean class activation (%)</span></div>
+        <div className="an-chart">
+          {filtered.length ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <RadarChart data={radarData} outerRadius="70%">
+                <PolarGrid stroke="#e3ece9" />
+                <PolarAngleAxis dataKey="activity" tick={{ fontSize: 10, fill: '#5b6c6a' }} />
+                <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fontSize: 9, fill: '#94a2a0' }} />
+                <Radar name="Mean probability" dataKey="score" stroke="#2f7f75" fill="#2f7f75" fillOpacity={0.25} />
+                <Tooltip formatter={(value) => [`${value}%`, 'Mean probability']} />
+              </RadarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="an-empty">Awaiting predictions with probability vectors.</div>
+          )}
+        </div>
+      </article>
+
+      <article className="panel an-card an-span-12">
+        <div className="panel-header"><h3>Automated insights</h3><span>Computed from live session data</span></div>
+        <div className="an-insights">
+          <div className="an-insight-box">
+            <span>Most frequent activity</span>
+            <strong>{dominant ? `${dominant.name} (${dominant.share}%)` : 'No detections yet'}</strong>
+            <p>{dominant ? `${dominant.count} windows classified as ${dominant.name} in the selected range.` : 'Stream CSI packets or run inference to populate insights.'}</p>
+          </div>
+          <div className="an-insight-box">
+            <span>Highest model certainty</span>
+            <strong>{highestConfClass ? `${highestConfClass.name} (${highestConfClass.avgConfidence}%)` : '—'}</strong>
+            <p>{highestConfClass ? `Strongest average confidence across ${highestConfClass.count} detections.` : 'Awaiting sufficient predictions.'}</p>
+          </div>
+          <div className="an-insight-box">
+            <span>Lowest certainty / Safety</span>
+            <strong>{lowestConfClass ? `${lowestConfClass.name} (${lowestConfClass.avgConfidence}%)` : '—'}</strong>
+            <p>{fallCount > 0 ? `${fallCount} FALL event(s) detected in this window.` : 'Zero FALL alerts recorded in this observation window.'}</p>
+          </div>
+        </div>
+      </article>
+    </div>
+  </PageFrame>
+}
 
 export function CSISignal() {
   const [samples, setSamples] = useState('')

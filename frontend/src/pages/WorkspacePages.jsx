@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Activity, BarChart3, Database, Radio, Search, Signal, SlidersHorizontal, ShieldAlert, TrendingUp, Upload, Wifi, Zap } from 'lucide-react'
+import { Activity, BarChart3, Cpu, Database, Play, Radio, RefreshCw, Search, Signal, SlidersHorizontal, ShieldAlert, TrendingUp, Upload, Wifi, Zap } from 'lucide-react'
 import {
   Area,
   AreaChart,
@@ -24,6 +24,7 @@ import { socket } from '../services/socket'
 import { activities, getActivity } from '../data/activityConfig'
 import './LiveMonitoring.css'
 import './Analytics.css'
+import './ResearchTools.css'
 
 export function LiveMonitoring() {
   const [receiver, setReceiver] = useState({
@@ -448,32 +449,225 @@ export function Analytics() {
 }
 
 export function CSISignal() {
+  const [mode, setMode] = useState('file')
   const [samples, setSamples] = useState('')
   const [file, setFile] = useState(null)
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  const loadSampleMatrix = () => {
+    const sampleWindow = Array.from({ length: 40 }, (_, t) =>
+      Array.from({ length: 270 }, (__, s) =>
+        Number((18 + 3.2 * Math.sin(0.25 * t + s * 0.04)).toFixed(3))
+      )
+    )
+    setMode('json')
+    setFile(null)
+    setResult(null)
+    setError('')
+    setSamples(JSON.stringify(sampleWindow))
+  }
+
   const runPrediction = async () => {
     setError('')
     setResult(null)
     setBusy(true)
     try {
-      const response = file
+      const response = mode === 'file'
         ? await endpoints.predictFile(file)
         : await endpoints.predict(JSON.parse(samples))
       setResult(response.data)
     } catch (requestError) {
-      setError(requestError.response?.data?.error || 'Choose a .npy file or enter a valid CSI array, then check that the ML service is running.')
+      setError(requestError.response?.data?.error || 'Provide a valid .npy file or numeric CSI JSON array, then check that the ML service is running.')
     } finally {
       setBusy(false)
     }
   }
 
-  return <PageFrame eyebrow="RESEARCH TOOLS" title="CSI signal" description="Run the amplitude-only WiMans model with an uploaded NumPy file or a CSI sample array."><article className="panel csi-panel"><div className="panel-header"><h3>Amplitude trace</h3><span className="demo-tag">MODEL INPUT</span></div><div className="waveform">{Array.from({ length: 80 }, (_, index) => <i key={index} style={{ height: `${20 + ((index * 31) % 70)}%` }} />)}</div><div className="metadata-grid"><span><b>Packets</b>Input required</span><span><b>Features</b>270 per packet</span><span><b>Accepted shapes</b>(T, 270) or (T, 3, 3, 30)</span><span><b>Signal status</b>{result ? 'Prediction complete' : 'Awaiting data'}</span></div><div className="prediction-input"><label htmlFor="csi-file">Upload CSI amplitude (.npy)</label><input id="csi-file" type="file" accept=".npy" onChange={(event) => { setFile(event.target.files?.[0] || null); setResult(null); setError('') }} /><label htmlFor="csi-samples">Or enter a numeric JSON array</label><textarea id="csi-samples" value={samples} onChange={(event) => { setSamples(event.target.value); setFile(null) }} placeholder="Array shape: (T, 270) or (T, 3, 3, 30)" /><button className="button-primary" disabled={busy || (!file && !samples.trim())} onClick={runPrediction}>{busy ? 'Running model...' : 'Run model prediction'}</button>{error && <p className="form-error">{error}</p>}{result && <><p className="form-result">Inference complete{result.latency_ms ? ` in ${result.latency_ms} ms` : ''}.</p><PredictionDetails prediction={result} /></>}</div></article></PageFrame>
+  const probData = result
+    ? Object.entries(result.all_probabilities || result.probabilities || {})
+      .map(([key, value]) => {
+        const item = getActivity(key)
+        return { name: item.label, score: Number((Number(value) * 100).toFixed(2)), color: item.color }
+      })
+      .sort((left, right) => right.score - left.score)
+    : []
+
+  const topActivity = result ? getActivity(result.activity) : null
+
+  return <PageFrame eyebrow="RESEARCH TOOLS" title="CSI signal" description="Inspect and run offline inference on CSI amplitude .npy captures or numeric sample matrices.">
+    <div className="rt-grid">
+      <article className="panel rt-card rt-span-6">
+        <div className="panel-header"><h3>Model input</h3><span>(T, 270) or (T, 3, 3, 30)</span></div>
+
+        <div className="rt-tabs">
+          <button className={`rt-tab ${mode === 'file' ? 'active' : ''}`} onClick={() => { setMode('file'); setError('') }}>Upload .npy file</button>
+          <button className={`rt-tab ${mode === 'json' ? 'active' : ''}`} onClick={() => { setMode('json'); setError('') }}>JSON matrix</button>
+        </div>
+
+        {mode === 'file' ? (
+          <label className="rt-dropzone">
+            <input type="file" accept=".npy" onChange={(event) => { setFile(event.target.files?.[0] || null); setResult(null); setError('') }} />
+            <span className="rt-drop-icon"><Upload size={19} /></span>
+            <div>
+              <strong>{file ? file.name : 'Choose a CSI amplitude .npy file'}</strong>
+              <small>{file ? `${(file.size / 1024).toFixed(1)} KB · Ready for inference` : 'Supports 2D (T, 270) or 4D (T, 3, 3, 30) NumPy arrays'}</small>
+            </div>
+          </label>
+        ) : (
+          <textarea
+            className="rt-textarea"
+            value={samples}
+            onChange={(event) => { setSamples(event.target.value); setError('') }}
+            placeholder="Paste numeric JSON array shaped (T, 270) or (T, 3, 3, 30)..."
+          />
+        )}
+
+        <div className="rt-actions">
+          <button type="button" className="rt-secondary-btn" onClick={loadSampleMatrix}>Load sample (40×270)</button>
+          <button
+            className="button-primary"
+            disabled={busy || (mode === 'file' ? !file : !samples.trim())}
+            onClick={runPrediction}
+          >
+            <Play size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} />
+            {busy ? 'Running inference…' : 'Run model prediction'}
+          </button>
+        </div>
+
+        {error && <p className="form-error" style={{ marginTop: 12 }}>{error}</p>}
+
+        <div className="rt-specs">
+          <div className="rt-spec"><span>Subcarrier features</span><strong>270 per packet (3×3×30)</strong></div>
+          <div className="rt-spec"><span>Inference latency</span><strong>{result?.latency_ms ? `${result.latency_ms} ms` : '—'}</strong></div>
+          <div className="rt-spec"><span>Model version</span><strong>{result?.modelVersion || 'WiMans Amp-Only'}</strong></div>
+          <div className="rt-spec"><span>Signal status</span><strong>{result ? 'Inference complete' : 'Awaiting input'}</strong></div>
+        </div>
+      </article>
+
+      <article className="panel rt-card rt-span-6">
+        <div className="panel-header"><h3>Inference output</h3><span>Multi-label class scores</span></div>
+        {result && topActivity ? (
+          <>
+            <div className="rt-result-hero">
+              <div>
+                <span>Primary prediction</span>
+                <strong>{topActivity.label}</strong>
+              </div>
+              <div className="rt-result-conf">
+                <span>Confidence</span>
+                <strong>{(Number(result.confidence) * 100).toFixed(2)}%</strong>
+              </div>
+            </div>
+
+            <div className="rt-chart-box">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={probData} layout="vertical" margin={{ top: 4, right: 16, left: 10, bottom: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#edf2f0" horizontal={false} />
+                  <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10, fill: '#8b9997' }} unit="%" />
+                  <YAxis type="category" dataKey="name" width={78} tick={{ fontSize: 10, fill: '#526061' }} />
+                  <Tooltip formatter={(value) => [`${value}%`, 'Probability']} />
+                  <Bar dataKey="score" radius={[0, 5, 5, 0]} barSize={14}>
+                    {probData.map((entry) => <Cell key={entry.name} fill={entry.color} />)}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </>
+        ) : (
+          <div className="an-empty">Run inference on a `.npy` file or JSON matrix to inspect class probabilities.</div>
+        )}
+      </article>
+    </div>
+  </PageFrame>
 }
 
-export function Model() { const [status, setStatus] = useState(null); useEffect(() => { endpoints.mlStatus().then(({ data }) => setStatus(data)).catch(() => setStatus({ available: false, error: 'Backend unavailable' })) }, []); return <PageFrame eyebrow="RESEARCH TOOLS" title="Model" description="Status and metadata for the deployed amplitude-only WiMans inference model."><div className="model-layout"><article className="panel model-card"><div className="model-status"><span className={`status-dot ${status?.available ? '' : 'status-offline'}`} /><span>{status?.available ? 'Connected' : 'Not connected'}</span></div><h3>{status?.modelVersion || 'WiMans Amp-Only ResCNN-BiLSTM-Attn'}</h3><p>{status?.available ? `Loaded on ${status.device}` : status?.error || 'Waiting for the Python inference service'}</p><div className="metadata-grid"><span><b>Input</b>WiFi CSI amplitude</span><span><b>Classes</b>{status?.classes?.length || '—'} activities</span><span><b>Framework</b>{status?.available ? 'PyTorch' : 'Not available'}</span><span><b>Version</b>{status?.modelVersion || 'Not available'}</span></div></article><article className="panel metrics-card"><div className="panel-header"><h3>Evaluation metrics</h3><span>{status?.available ? 'Artifact metadata' : 'Awaiting model'}</span></div>{['Accuracy', 'Precision', 'Recall', 'F1 score'].map((metric) => <div className="metric-row" key={metric}><span>{metric}</span><strong>Not available</strong></div>)}</article></div></PageFrame> }
+export function Model() {
+  const [status, setStatus] = useState(null)
+  const [refreshing, setRefreshing] = useState(false)
+
+  const loadStatus = () => {
+    setRefreshing(true)
+    endpoints.mlStatus()
+      .then(({ data }) => setStatus(data))
+      .catch(() => setStatus({ available: false, error: 'Backend unavailable' }))
+      .finally(() => setRefreshing(false))
+  }
+
+  useEffect(() => {
+    loadStatus()
+  }, [])
+
+  const ampOnly = status?.models?.ampOnly
+  const multimodalV3 = status?.models?.multimodalV3
+  const classes = status?.classes || multimodalV3?.classes || []
+
+  return <PageFrame eyebrow="RESEARCH TOOLS" title="Model" description="Live deployment status, architecture specs, and supported activity classes for the WiMans inference models.">
+    <div className="an-toolbar">
+      <span className="an-meta-note">ML Service Endpoint: http://127.0.0.1:4100</span>
+      <button className="rt-secondary-btn" onClick={loadStatus} disabled={refreshing}>
+        <RefreshCw size={12} style={{ marginRight: 6, verticalAlign: 'middle' }} />
+        {refreshing ? 'Checking…' : 'Refresh status'}
+      </button>
+    </div>
+
+    <div className="rt-grid">
+      <article className="panel rt-card rt-span-6">
+        <div className="rt-model-head">
+          <div>
+            <h3 className="rt-model-title">{ampOnly?.modelVersion || status?.modelVersion || 'WiMans Amp-Only ResCNN-BiLSTM-Attn'}</h3>
+            <p className="rt-model-sub">Primary real-time streaming & amplitude-only HAR model</p>
+          </div>
+          <span className={`rt-status-pill ${status?.available ? '' : 'offline'}`}>
+            <Cpu size={12} />
+            {status?.available ? `Online · ${String(status.device || 'cpu').toUpperCase()}` : 'Offline'}
+          </span>
+        </div>
+        <div className="rt-specs">
+          <div className="rt-spec"><span>Input tensor</span><strong>(T, 270) / (T, 3, 3, 30)</strong></div>
+          <div className="rt-spec"><span>Sliding window</span><strong>2900 pkts (stride 500)</strong></div>
+          <div className="rt-spec"><span>Framework</span><strong>{status?.available ? 'PyTorch' : 'Unavailable'}</strong></div>
+          <div className="rt-spec"><span>Activity classes</span><strong>{classes.length || 10} classes</strong></div>
+        </div>
+      </article>
+
+      <article className="panel rt-card rt-span-6">
+        <div className="rt-model-head">
+          <div>
+            <h3 className="rt-model-title">{multimodalV3?.modelVersion || 'WiMans FiLM Two-Stream HAR v3'}</h3>
+            <p className="rt-model-sub">Paired amplitude + phase multimodal model with headcount</p>
+          </div>
+          <span className={`rt-status-pill ${multimodalV3?.available ? '' : 'offline'}`}>
+            <Cpu size={12} />
+            {multimodalV3?.available ? `Online · ${String(multimodalV3.device || 'cpu').toUpperCase()}` : 'Offline'}
+          </span>
+        </div>
+        <div className="rt-specs">
+          <div className="rt-spec"><span>Input streams</span><strong>Amplitude + Phase .npy</strong></div>
+          <div className="rt-spec"><span>Context conditioning</span><strong>Environment + Wi-Fi band</strong></div>
+          <div className="rt-spec"><span>Headcount estimation</span><strong>{multimodalV3?.headcount ? 'Enabled' : 'Disabled'}</strong></div>
+          <div className="rt-spec"><span>Activity classes</span><strong>{multimodalV3?.classes?.length || classes.length || 10} classes</strong></div>
+        </div>
+      </article>
+
+      <article className="panel rt-card rt-span-12">
+        <div className="panel-header"><h3>Supported activity classes</h3><span>{classes.length} model outputs</span></div>
+        <div className="rt-classes-grid">
+          {(classes.length ? classes : ['empty', 'nothing', 'walk', 'rotation', 'jump', 'wave', 'lie_down', 'pick_up', 'sit_down', 'stand_up']).map((raw) => {
+            const item = getActivity(raw)
+            return (
+              <div className="rt-class-chip" key={raw}>
+                <span className="rt-class-dot" style={{ background: item.color }} />
+                <span>{item.label}</span>
+              </div>
+            )
+          })}
+        </div>
+      </article>
+    </div>
+  </PageFrame>
+}
 
 export function Settings() { const [enabled, setEnabled] = useState({ density: true, stream: true, alerts: true, diagnostics: true }); const settings = [['Appearance', 'Compact data density', 'Use tighter spacing across data panels', 'density'], ['Detection', 'Demo prediction stream', 'Allow simulated predictions to update live monitoring', 'stream'], ['Notifications', 'Fall alerts', 'Show a visible alert when FALL is emitted', 'alerts'], ['System', 'Connection diagnostics', 'Include service health details in the dashboard', 'diagnostics']]; return <PageFrame eyebrow="SYSTEM" title="Settings" description="Control workspace preferences for this browser session."><div className="settings-list">{settings.map(([title, label, detail, key]) => <article className="panel setting-row" key={title}><div><span className="setting-section">{title}</span><h3>{label}</h3><p>{detail}</p></div><button className={`toggle ${enabled[key] ? 'on' : ''}`} aria-label={`Toggle ${label}`} onClick={() => setEnabled((current) => ({ ...current, [key]: !current[key] }))}><span /></button></article>)}</div></PageFrame> }
 

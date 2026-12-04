@@ -1,24 +1,75 @@
-# Python / ML
-.venv/
+# ─── Data & Datasets ─────────────────────────────────────────────────────────
+data/raw/
+data/processed/
+data/metadata/
+data/reports/
+
+# ─── Model Weights & Checkpoints ─────────────────────────────────────────────
+models/*.pkl
+models/*.pth
+models/*.pt
+models/*.h5
+models/*.keras
+checkpoints/
+outputs/
+logs/
+
+# ─── Results (auto-generated) ────────────────────────────────────────────────
+results/
+
+# ─── Common data file types ──────────────────────────────────────────────────
+*.csv
+*.npy
+*.npz
+*.mat
+*.parquet
+*.feather
+*.hdf5
+*.h5
+
+# ─── Python ──────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
+*.pyo
+*.pyd
+.Python
 *.egg-info/
+dist/
+build/
+.eggs/
+*.egg
 .pytest_cache/
 
-# Node / Backend / Frontend
+# ─── Virtual environments ─────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ─── Node / Backend / Frontend ───────────────────────────────────────────────
 node_modules/
 frontend/dist/
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
 
-# Environment variables
+# ─── Environment variables ───────────────────────────────────────────────────
 .env
 backend/.env
 frontend/.env
 
-# OS / Editor
-.DS_Store
-Thumbs.db
+# ─── Jupyter ──────────────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# ─── IDE / Editor ─────────────────────────────────────────────────────────────
 .vscode/
 .idea/
+pyrightconfig.json
+*.suo
+*.user
+
+# ─── OS ───────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
